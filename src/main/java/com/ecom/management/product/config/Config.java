@@ -8,17 +8,12 @@ public class Config {
     private static Config instance; 
 
     private Config() {
-        try {            
-            String rootDir = System.getProperty("user.dir");
-
-            this.dotEnv = Dotenv
-                .configure()
-                .directory(rootDir)
-                .ignoreIfMissing()
-                .load();
-        } catch (Exception e) {
-            System.out.println("Error when load the .env");
-        }
+        String rootDir = System.getProperty("user.dir");
+        this.dotEnv = Dotenv
+            .configure()
+            .directory(rootDir)
+            .ignoreIfMissing()
+            .load();
     }
 
     public static Dotenv env() {
