@@ -1,39 +1,25 @@
 package com.ecom.management.product.database;
 
-import java.sql.Connection;
-import java.sql.DriverManager;
-import java.sql.SQLException;
-
-import com.ecom.management.product.config.Config;
-
-import java.nio.file.Path;
+import org.hibernate.SessionFactory;
+import org.hibernate.cfg.Configuration;
 
 public class Database {
-    private static Database instance;
+    private static final SessionFactory sessionFactory = buildSessionFactory();
 
-    public Connection connection;
+    public static SessionFactory getSessionFactory() {
+        return sessionFactory;
+    }
 
-    private Database() throws SQLException {
+    public static void shutdown() {
+        getSessionFactory().close();
+    }
+
+    private static SessionFactory buildSessionFactory() {
         try {
-            this.connection = DriverManager.getConnection("jdbc:sqlite:"
-                    + Path.of(System.getProperty("user.dir")).resolve(Config.env().get("DATABASE")).toString());
-        } catch (SQLException e) {
-            throw e;
+            return new Configuration().configure("hibernate.cfg.xml").buildSessionFactory();
         } catch (Exception e) {
-            throw e;
+            throw new ExceptionInInitializerError("Failed to initialization database session");
         }
     }
 
-    public static Database get() throws SQLException {
-        if (instance == null) {
-            try {
-                instance = new Database();
-            } catch (SQLException e) {
-                throw e;
-            } catch (Exception e) {
-                throw e;
-            }
-        }
-        return instance;
-    }
 }
