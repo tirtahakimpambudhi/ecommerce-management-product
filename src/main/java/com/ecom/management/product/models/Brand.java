@@ -1,6 +1,8 @@
 package com.ecom.management.product.models;
 
-import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
+import java.time.Instant;
 
 import org.hibernate.annotations.CreationTimestamp;
 import org.hibernate.annotations.UpdateTimestamp;
@@ -10,12 +12,14 @@ import jakarta.persistence.Entity;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
+import jakarta.persistence.Convert;
+import jakarta.persistence.OneToMany;
 import jakarta.persistence.Table;
 
 @Entity 
 @Table (name = "brands")
 public class Brand {
-    
+
     @Id 
     @GeneratedValue (strategy = GenerationType.IDENTITY)
     private int id;
@@ -23,19 +27,26 @@ public class Brand {
     @Column (name = "name", nullable = false)
     private String name;
 
-    @Column (name = "slug", unique = true)
+    @Column (name = "slug", nullable = false, unique = true)
     private String slug;
 
     @CreationTimestamp 
-    @Column (name = "created_at", updatable = false)
-    private LocalDateTime createdAt;
+    @Column (name = "created_at", nullable = false, updatable = false)
+    @Convert(converter = LegacyTimestampConverter.class)
+    private Instant createdAt;
 
     @UpdateTimestamp 
-    @Column (name = "updated_at")
-    private LocalDateTime updatedAt;
+    @Column (name = "updated_at", nullable = false)
+    @Convert(converter = LegacyTimestampConverter.class)
+    private Instant updatedAt;
 
-    
-    public Brand(String name,String slug) {
+    @OneToMany(mappedBy = "brand")
+    private List<Product> products = new ArrayList<>();
+
+    protected Brand() {
+    }
+
+    public Brand(String name, String slug) {
         this.name = name;
         this.slug = slug;
     }
@@ -64,11 +75,11 @@ public class Brand {
         return slug;
     }
 
-    public LocalDateTime getCreatedAt() {
+    public Instant getCreatedAt() {
         return createdAt;
     }
 
-    public LocalDateTime getUpdatedAt() {
+    public Instant getUpdatedAt() {
         return updatedAt;
     }
 

@@ -10,7 +10,6 @@ import com.ecom.management.product.repositories.Brands;
 import com.ecom.management.product.repositories.Categories;
 import com.ecom.management.product.repositories.Products;
 
-import java.sql.Statement;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -21,16 +20,14 @@ class AnalyticsTest {
 
     @BeforeEach
     void setUp() throws Exception {
-        Database db = Database.get();
-        try (Statement stmt = db.connection.createStatement()) {
-            stmt.execute("PRAGMA foreign_keys = ON;");
-            stmt.execute("DROP TABLE IF EXISTS products;");
-            stmt.execute("DROP TABLE IF EXISTS brands;");
-            stmt.execute("DROP TABLE IF EXISTS categories;");
-        }
+        Database.inTransaction(session -> {
+            session.createMutationQuery("delete from Product").executeUpdate();
+            session.createMutationQuery("delete from Brand").executeUpdate();
+            session.createMutationQuery("delete from Category").executeUpdate();
+            return null;
+        });
         Categories categories = new Categories();
         Brands brands = new Brands();
-        Products products = new Products();
 
         categories.name = "Mouse";
         categories.slug = "mouse";
@@ -45,14 +42,14 @@ class AnalyticsTest {
         brands.create();
         int brandId = brands.readAll().get(0).getId();
 
-        add(products, mouseId, brandId, "A1", 100_000L, 10, true);
-        add(products, mouseId, null, "A2", 200_000L, 0, true);
-        add(products, mouseId, brandId, "A3", 300_000L, 3, false);
+        add(mouseId, brandId, "A1", 100_000L, 10, true);
+        add(mouseId, null, "A2", 200_000L, 0, true);
+        add(mouseId, brandId, "A3", 300_000L, 3, false);
 
         analytics = new Analytics();
     }
 
-    private static void add(Products p, int categoryId, Integer brandId, String sku, long price, int stock,
+    private static void add(int categoryId, Integer brandId, String sku, long price, int stock,
             boolean active) throws Exception {
         Products item = new Products();
         item.categoryId = categoryId;

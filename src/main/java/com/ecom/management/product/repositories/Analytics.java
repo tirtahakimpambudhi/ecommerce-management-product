@@ -1,31 +1,20 @@
 package com.ecom.management.product.repositories;
 
-import java.sql.PreparedStatement;
-import java.sql.ResultSet;
-import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
 
 import com.ecom.management.product.database.Database;
+import com.ecom.management.product.models.Brand;
+import com.ecom.management.product.models.Category;
+import com.ecom.management.product.models.Product;
 
-/**
- * Query agregat read-only untuk layar analisis. Semua angka dihitung di SQLite agar tetap ringan
- * walaupun datanya besar.
- */
 public class Analytics {
-
-    /** Batas stok yang dianggap "menipis". */
     public static final int LOW_STOCK = 5;
 
-    private final Database database;
-
-    public Analytics() throws SQLException {
-        this.database = Database.get();
+    public Analytics() {
+        Database.getSessionFactory();
     }
 
-    // ------------------------------------------------------------------ model
-
-    /** Ringkasan seluruh produk. */
     public static class ProductSummary {
         public int total;
         public int active;
@@ -39,7 +28,6 @@ public class Analytics {
         public long maxPrice;
     }
 
-    /** Satu baris agregat per kategori atau per brand. */
     public static class GroupRow {
         public int id;
         public String name;
@@ -50,7 +38,6 @@ public class Analytics {
         public long avgPrice;
     }
 
-    /** Produk ringkas untuk daftar peringkat. */
     public static class ProductRow {
         public int id;
         public String sku;
@@ -75,171 +62,154 @@ public class Analytics {
         public double avgProductsPerBrand;
     }
 
-    // ------------------------------------------------------------------ produk
+    public ProductSummary productSummary() {
+        Object[] values = Database.read(session -> session.createQuery("""
+                select count(p),
+                       coalesce(sum(case when p.isActive = true then 1 else 0 end), 0),
+                       coalesce(sum(case when p.stock = 0 then 1 else 0 end), 0),
+                       coalesce(sum(case when p.stock > 0 and p.stock <= :threshold then 1 else 0 end), 0),
+                       coalesce(sum(p.stock), 0),
+                       coalesce(sum(p.price * p.stock), 0),
+                       coalesce(avg(p.price), 0),
+                       coalesce(min(p.price), 0),
+                       coalesce(max(p.price), 0)
+                from Product p
+                """, Object[].class)
+                .setParameter("threshold", LOW_STOCK)
+                .getSingleResult());
 
-    public ProductSummary productSummary() throws SQLException {
-        String sql = """
-                SELECT COUNT(*),
-                       COALESCE(SUM(CASE WHEN is_active = 1 THEN 1 ELSE 0 END), 0),
-                       COALESCE(SUM(CASE WHEN stock = 0 THEN 1 ELSE 0 END), 0),
-                       COALESCE(SUM(CASE WHEN stock > 0 AND stock <= ? THEN 1 ELSE 0 END), 0),
-                       COALESCE(SUM(stock), 0),
-                       COALESCE(SUM(price * stock), 0),
-                       COALESCE(CAST(AVG(price) AS INTEGER), 0),
-                       COALESCE(MIN(price), 0),
-                       COALESCE(MAX(price), 0)
-                FROM products
-                """;
-        try (PreparedStatement ps = database.connection.prepareStatement(sql)) {
-            ps.setInt(1, LOW_STOCK);
-            try (ResultSet rs = ps.executeQuery()) {
-                ProductSummary s = new ProductSummary();
-                if (rs.next()) {
-                    s.total = rs.getInt(1);
-                    s.active = rs.getInt(2);
-                    s.inactive = s.total - s.active;
-                    s.outOfStock = rs.getInt(3);
-                    s.lowStock = rs.getInt(4);
-                    s.totalUnits = rs.getLong(5);
-                    s.inventoryValue = rs.getLong(6);
-                    s.avgPrice = rs.getLong(7);
-                    s.minPrice = rs.getLong(8);
-                    s.maxPrice = rs.getLong(9);
-                }
-                return s;
+        ProductSummary summary = new ProductSummary();
+        summary.total = number(values[0]).intValue();
+        summary.active = number(values[1]).intValue();
+        summary.inactive = summary.total - summary.active;
+        summary.outOfStock = number(values[2]).intValue();
+        summary.lowStock = number(values[3]).intValue();
+        summary.totalUnits = number(values[4]).longValue();
+        summary.inventoryValue = number(values[5]).longValue();
+        summary.avgPrice = number(values[6]).longValue();
+        summary.minPrice = number(values[7]).longValue();
+        summary.maxPrice = number(values[8]).longValue();
+        return summary;
+    }
+
+    public List<ProductRow> topProductsByInventoryValue(int limit) {
+        return Database.read(session -> session.createQuery("""
+                from Product p
+                order by p.price * p.stock desc, p.id
+                """, Product.class)
+                .setMaxResults(limit)
+                .getResultList()
+                .stream()
+                .map(Analytics::productRow)
+                .toList());
+    }
+
+    public List<ProductRow> lowStockProducts(int limit) {
+        return Database.read(session -> session.createQuery("""
+                from Product p
+                where p.isActive = true and p.stock <= :threshold
+                order by p.stock, p.id
+                """, Product.class)
+                .setParameter("threshold", LOW_STOCK)
+                .setMaxResults(limit)
+                .getResultList()
+                .stream()
+                .map(Analytics::productRow)
+                .toList());
+    }
+
+    public CategorySummary categorySummary() {
+        List<GroupRow> rows = byCategory();
+        CategorySummary summary = new CategorySummary();
+        summary.total = rows.size();
+        int products = 0;
+        for (GroupRow row : rows) {
+            products += row.products;
+            if (row.products == 0) {
+                summary.empty++;
             }
         }
+        summary.withProducts = summary.total - summary.empty;
+        summary.avgProductsPerCategory = summary.total == 0 ? 0 : (double) products / summary.total;
+        return summary;
     }
 
-    /** Produk dengan nilai inventori (harga x stok) terbesar. */
-    public List<ProductRow> topProductsByInventoryValue(int limit) throws SQLException {
-        return productRows("ORDER BY price * stock DESC, id ASC LIMIT ?", limit, null);
+    public List<GroupRow> byCategory() {
+        return groupRows("""
+                select c.id, c.name, count(p),
+                       sum(case when p.isActive = true then 1 else 0 end),
+                       coalesce(sum(p.stock), 0),
+                       coalesce(sum(p.price * p.stock), 0),
+                       coalesce(avg(p.price), 0)
+                from Category c
+                left join c.products p
+                group by c.id, c.name
+                order by 6 desc, c.id
+                """);
     }
 
-    /** Produk aktif yang stoknya habis atau menipis, stok paling sedikit lebih dulu. */
-    public List<ProductRow> lowStockProducts(int limit) throws SQLException {
-        return productRows("WHERE is_active = 1 AND stock <= ? ORDER BY stock ASC, id ASC LIMIT ?", limit,
-                LOW_STOCK);
-    }
-
-    private List<ProductRow> productRows(String tail, int limit, Integer threshold) throws SQLException {
-        String sql = "SELECT id, sku, name, stock, price, price * stock FROM products " + tail;
-        List<ProductRow> rows = new ArrayList<>();
-        try (PreparedStatement ps = database.connection.prepareStatement(sql)) {
-            int index = 1;
-            if (threshold != null) {
-                ps.setInt(index++, threshold);
-            }
-            ps.setInt(index, limit);
-            try (ResultSet rs = ps.executeQuery()) {
-                while (rs.next()) {
-                    ProductRow r = new ProductRow();
-                    r.id = rs.getInt(1);
-                    r.sku = rs.getString(2);
-                    r.name = rs.getString(3);
-                    r.stock = rs.getInt(4);
-                    r.price = rs.getLong(5);
-                    r.inventoryValue = rs.getLong(6);
-                    rows.add(r);
-                }
+    public BrandSummary brandSummary() {
+        List<GroupRow> rows = byBrand();
+        long productsWithoutBrand = Database.read(session -> session
+                .createQuery("select count(p) from Product p where p.brand is null", Long.class)
+                .getSingleResult());
+        BrandSummary summary = new BrandSummary();
+        summary.total = rows.size();
+        for (GroupRow row : rows) {
+            if (row.products == 0) {
+                summary.empty++;
             }
         }
-        return rows;
+        summary.withProducts = summary.total - summary.empty;
+        summary.productsWithoutBrand = Math.toIntExact(productsWithoutBrand);
+        summary.avgProductsPerBrand = summary.total == 0 ? 0
+                : (double) (rows.stream().mapToInt(row -> row.products).sum()) / summary.total;
+        return summary;
     }
 
-    // ------------------------------------------------------------------ kategori
-
-    public CategorySummary categorySummary() throws SQLException {
-        CategorySummary s = new CategorySummary();
-        String sql = """
-                SELECT COUNT(*),
-                       COALESCE(SUM(CASE WHEN (SELECT COUNT(*) FROM products p WHERE p.category_id = c.id) = 0
-                                         THEN 1 ELSE 0 END), 0)
-                FROM categories c
-                """;
-        try (PreparedStatement ps = database.connection.prepareStatement(sql);
-                ResultSet rs = ps.executeQuery()) {
-            if (rs.next()) {
-                s.total = rs.getInt(1);
-                s.empty = rs.getInt(2);
-                s.withProducts = s.total - s.empty;
-            }
-        }
-        try (PreparedStatement ps = database.connection.prepareStatement("SELECT COUNT(*) FROM products");
-                ResultSet rs = ps.executeQuery()) {
-            int products = rs.next() ? rs.getInt(1) : 0;
-            s.avgProductsPerCategory = s.total == 0 ? 0 : (double) products / s.total;
-        }
-        return s;
+    public List<GroupRow> byBrand() {
+        return groupRows("""
+                select b.id, b.name, count(p),
+                       sum(case when p.isActive = true then 1 else 0 end),
+                       coalesce(sum(p.stock), 0),
+                       coalesce(sum(p.price * p.stock), 0),
+                       coalesce(avg(p.price), 0)
+                from Brand b
+                left join b.products p
+                group by b.id, b.name
+                order by 6 desc, b.id
+                """);
     }
 
-    /** Agregat per kategori, termasuk kategori tanpa produk. Diurutkan dari nilai inventori terbesar. */
-    public List<GroupRow> byCategory() throws SQLException {
-        return groupRows("categories", "category_id");
+    private List<GroupRow> groupRows(String hql) {
+        List<Object[]> rows = Database.read(session -> session.createQuery(hql, Object[].class).getResultList());
+        List<GroupRow> result = new ArrayList<>(rows.size());
+        for (Object[] values : rows) {
+            GroupRow row = new GroupRow();
+            row.id = number(values[0]).intValue();
+            row.name = (String) values[1];
+            row.products = number(values[2]).intValue();
+            row.activeProducts = number(values[3]).intValue();
+            row.units = number(values[4]).longValue();
+            row.inventoryValue = number(values[5]).longValue();
+            row.avgPrice = number(values[6]).longValue();
+            result.add(row);
+        }
+        return result;
     }
 
-    // ------------------------------------------------------------------ brand
-
-    public BrandSummary brandSummary() throws SQLException {
-        BrandSummary s = new BrandSummary();
-        String sql = """
-                SELECT COUNT(*),
-                       COALESCE(SUM(CASE WHEN (SELECT COUNT(*) FROM products p WHERE p.brand_id = b.id) = 0
-                                         THEN 1 ELSE 0 END), 0)
-                FROM brands b
-                """;
-        try (PreparedStatement ps = database.connection.prepareStatement(sql);
-                ResultSet rs = ps.executeQuery()) {
-            if (rs.next()) {
-                s.total = rs.getInt(1);
-                s.empty = rs.getInt(2);
-                s.withProducts = s.total - s.empty;
-            }
-        }
-        try (PreparedStatement ps = database.connection.prepareStatement(
-                "SELECT COUNT(*), COALESCE(SUM(CASE WHEN brand_id IS NULL THEN 1 ELSE 0 END), 0) FROM products");
-                ResultSet rs = ps.executeQuery()) {
-            if (rs.next()) {
-                int products = rs.getInt(1);
-                s.productsWithoutBrand = rs.getInt(2);
-                s.avgProductsPerBrand = s.total == 0 ? 0 : (double) (products - s.productsWithoutBrand) / s.total;
-            }
-        }
-        return s;
+    private static ProductRow productRow(Product product) {
+        ProductRow row = new ProductRow();
+        row.id = product.getId();
+        row.sku = product.getSku();
+        row.name = product.getName();
+        row.stock = product.getStock();
+        row.price = product.getPrice();
+        row.inventoryValue = row.price * row.stock;
+        return row;
     }
 
-    /** Agregat per brand, termasuk brand tanpa produk. Diurutkan dari nilai inventori terbesar. */
-    public List<GroupRow> byBrand() throws SQLException {
-        return groupRows("brands", "brand_id");
-    }
-
-    // ------------------------------------------------------------------ bersama
-
-    /** {@code table} dan {@code fk} berasal dari konstanta di atas, bukan input pengguna. */
-    private List<GroupRow> groupRows(String table, String fk) throws SQLException {
-        String sql = "SELECT g.id, g.name, COUNT(p.id), "
-                + "COALESCE(SUM(CASE WHEN p.is_active = 1 THEN 1 ELSE 0 END), 0), "
-                + "COALESCE(SUM(p.stock), 0), "
-                + "COALESCE(SUM(p.price * p.stock), 0), "
-                + "COALESCE(CAST(AVG(p.price) AS INTEGER), 0) "
-                + "FROM " + table + " g LEFT JOIN products p ON p." + fk + " = g.id "
-                + "GROUP BY g.id, g.name "
-                + "ORDER BY 6 DESC, g.id ASC";
-        List<GroupRow> rows = new ArrayList<>();
-        try (PreparedStatement ps = database.connection.prepareStatement(sql);
-                ResultSet rs = ps.executeQuery()) {
-            while (rs.next()) {
-                GroupRow r = new GroupRow();
-                r.id = rs.getInt(1);
-                r.name = rs.getString(2);
-                r.products = rs.getInt(3);
-                r.activeProducts = rs.getInt(4);
-                r.units = rs.getLong(5);
-                r.inventoryValue = rs.getLong(6);
-                r.avgPrice = rs.getLong(7);
-                rows.add(r);
-            }
-        }
-        return rows;
+    private static Number number(Object value) {
+        return (Number) value;
     }
 }

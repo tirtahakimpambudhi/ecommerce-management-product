@@ -1,0 +1,17 @@
+<!DOCTYPE hibernate-configuration PUBLIC
+        "-//Hibernate/Hibernate Configuration DTD 3.0//EN"
+        "http://www.hibernate.org/dtd/hibernate-configuration-3.0.dtd">
+<hibernate-configuration>
+    <session-factory>
+        <property name="hibernate.connection.driver_class">org.sqlite.JDBC</property>
+        <property name="hibernate.connection.url">jdbc:sqlite:target/ecommerce-test.sqlite?foreign_keys=on</property>
+        <property name="hibernate.dialect">org.hibernate.community.dialect.SQLiteDialect</property>
+        <property name="hibernate.show_sql">false</property>
+        <property name="hibernate.hbm2ddl.auto">update</property>
+        <mapping class="com.ecom.management.product.models.Category"/>
+        <mapping class="com.ecom.management.product.models.Brand"/>
+        <mapping class="com.ecom.management.product.models.Product"/>
+        <mapping class="com.ecom.management.product.models.Order"/>
+        <mapping class="com.ecom.management.product.models.OrderItem"/>
+    </session-factory>
+</hibernate-configuration>

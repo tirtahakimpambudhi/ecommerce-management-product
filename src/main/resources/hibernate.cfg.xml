@@ -1,6 +1,6 @@
 <!DOCTYPE hibernate-configuration PUBLIC
         "-//Hibernate/Hibernate Configuration DTD 3.0//EN"
-        "http://hibernate.org">
+        "http://www.hibernate.org/dtd/hibernate-configuration-3.0.dtd">
 <hibernate-configuration>
     <session-factory>
         <property name="hibernate.connection.driver_class">org.sqlite.JDBC</property>
@@ -8,7 +8,7 @@
         <property name="hibernate.connection.url">jdbc:sqlite:database/database.sqlite?foreign_keys=on</property>
         
         <property name="hibernate.dialect">org.hibernate.community.dialect.SQLiteDialect</property>
-        <property name="hibernate.show_sql">true</property>
+        <property name="hibernate.show_sql">false</property>
         <property name="hibernate.hbm2ddl.auto">update</property>
 
         
@@ -16,5 +16,7 @@
         <!-- Jangan lupa daftarkan Product juga jika sudah dibuat -->
         <mapping class="com.ecom.management.product.models.Brand"/>
         <mapping class="com.ecom.management.product.models.Product"/>
+        <mapping class="com.ecom.management.product.models.Order"/>
+        <mapping class="com.ecom.management.product.models.OrderItem"/>
     </session-factory>
 </hibernate-configuration>

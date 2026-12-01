@@ -1,39 +1,19 @@
 package com.ecom.management.product.repositories;
 
-import com.ecom.management.product.database.Database;
-import java.sql.PreparedStatement;
-import java.sql.ResultSet;
-import java.sql.SQLException;
-import java.sql.Statement;
 import java.time.Instant;
-import java.util.ArrayList;
 import java.util.List;
 
-public class Brands {
-    String[] fields = {
-            "name",
-            "slug",
-            "created_at",
-            "updated_at",
-    };
+import com.ecom.management.product.database.Database;
+import com.ecom.management.product.models.Brand;
 
-    private int id = 0;
+public class Brands {
+    private int id;
     public String name = "";
     public String slug = "";
     public String createdAt;
     public String updatedAt;
 
-    private Database database;
-
-    public Brands() throws SQLException, Exception {
-        try {
-            database = Database.get();
-            init();
-        } catch (SQLException e) {
-            throw e;
-        } catch (Exception e) {
-            throw e;
-        }
+    public Brands() {
     }
 
     public Brands(int id, String name, String slug, String createdAt, String updatedAt) {
@@ -52,120 +32,79 @@ public class Brands {
         this.id = id;
     }
 
-    private void init() throws SQLException {
-        String sql = """
-                CREATE TABLE IF NOT EXISTS brands (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    name TEXT NOT NULL,
-                    slug TEXT NOT NULL UNIQUE,
-                    created_at TEXT NOT NULL,
-                    updated_at TEXT NOT NULL
-                )
-                """;
-        try (Statement stmt = database.connection.createStatement()) {
-            stmt.execute(sql);
-        } catch (SQLException e) {
-            throw e;
-        }
+    public List<Brands> readAll() {
+        return Database.read(session -> session
+                .createQuery("from Brand b order by b.id", Brand.class)
+                .getResultList()
+                .stream()
+                .map(Brands::fromEntity)
+                .toList());
     }
 
-    public List<Brands> readAll() throws SQLException {
-        List<Brands> brands = new ArrayList<>();
-        String sql = "SELECT id, name, slug, created_at, updated_at FROM brands ORDER BY id ASC";
-
-        try (PreparedStatement ps = database.connection.prepareStatement(sql);
-                ResultSet rs = ps.executeQuery()) {
-            while (rs.next()) {
-                brands.add(mapRow(rs));
-            }
-        } catch (SQLException e) {
-            throw e;
-        }
-
-        return brands;
+    public Brands readById(int id) {
+        return Database.read(session -> {
+            Brand brand = session.find(Brand.class, id);
+            return brand == null ? null : fromEntity(brand);
+        });
     }
 
-    public Brands readById(int id) throws SQLException {
-        String sql = "SELECT id, name, slug, created_at, updated_at FROM brands WHERE id = ?";
+    public boolean create() {
+        Brand brand = new Brand(name, slug);
+        Database.inTransaction(session -> {
+            session.persist(brand);
+            return null;
+        });
+        copyFrom(brand);
+        return true;
+    }
 
-        try (PreparedStatement ps = database.connection.prepareStatement(sql)) {
-            ps.setInt(1, id);
-            try (ResultSet rs = ps.executeQuery()) {
-                if (rs.next()) {
-                    return mapRow(rs);
-                }
+    public boolean update() {
+        Brand updated = Database.inTransaction(session -> {
+            Brand brand = session.find(Brand.class, id);
+            if (brand == null) {
                 return null;
             }
-        } catch (SQLException e) {
-            throw e;
-        }
-    }
-
-    public boolean create() throws SQLException {
-        String now = Instant.now().toString();
-        String sql = "INSERT INTO brands (name, slug, created_at, updated_at) VALUES (?, ?, ?, ?)";
-
-        try (PreparedStatement ps = database.connection.prepareStatement(sql)) {
-            ps.setString(1, this.name);
-            ps.setString(2, this.slug);
-            ps.setString(3, now);
-            ps.setString(4, now);
-            int affectedRows = ps.executeUpdate();
-            if (affectedRows > 0) {
-                this.createdAt = now;
-                this.updatedAt = now;
-                return true;
-            }
-            return false;
-        } catch (SQLException e) {
-            throw e;
-        }
-    }
-
-    public boolean update() throws SQLException {
-        String now = Instant.now().toString();
-        String sql = "UPDATE brands SET name = ?, slug = ?, updated_at = ? WHERE id = ?";
-
-        try (PreparedStatement ps = database.connection.prepareStatement(sql)) {
-            ps.setString(1, this.name);
-            ps.setString(2, this.slug);
-            ps.setString(3, now);
-            ps.setInt(4, this.id);
-            int affectedRows = ps.executeUpdate();
-            if (affectedRows > 0) {
-                this.updatedAt = now;
-                return true;
-            }
-            return false;
-        } catch (SQLException e) {
-            throw e;
-        }
-    }
-
-    public boolean delete() throws SQLException {
-        String sql = "DELETE FROM brands WHERE id = ?";
-
-        try (PreparedStatement ps = database.connection.prepareStatement(sql)) {
-            ps.setInt(1, this.id);
-            int affectedRows = ps.executeUpdate();
-            return affectedRows > 0;
-        } catch (SQLException e) {
-            throw e;
-        }
-    }
-
-    private Brands mapRow(ResultSet rs) throws SQLException {
-        try {
-            Brands brand = new Brands(
-                    rs.getInt("id"),
-                    rs.getString("name"),
-                    rs.getString("slug"),
-                    rs.getString("created_at"),
-                    rs.getString("updated_at"));
-            brand.database = Database.get();
+            brand.setName(name);
+            brand.setSlug(slug);
             return brand;
-        } catch (Exception e) {
-            throw new SQLException("Failed to initialize database for mapped row", e);
+        });
+        if (updated == null) {
+            return false;
         }
+        copyFrom(updated);
+        return true;
+    }
+
+    public boolean delete() {
+        return Database.inTransaction(session -> {
+            Brand brand = session.find(Brand.class, id);
+            if (brand == null) {
+                return false;
+            }
+            long productCount = session.createQuery(
+                    "select count(p) from Product p where p.brand.id = :brandId", Long.class)
+                    .setParameter("brandId", id)
+                    .getSingleResult();
+            if (productCount > 0) {
+                throw new IllegalStateException("Cannot delete a brand that has products");
+            }
+            session.remove(brand);
+            return true;
+        });
+    }
+
+    private static Brands fromEntity(Brand brand) {
+        return new Brands(brand.getId(), brand.getName(), brand.getSlug(),
+                format(brand.getCreatedAt()), format(brand.getUpdatedAt()));
+    }
+
+    private void copyFrom(Brand brand) {
+        id = brand.getId();
+        createdAt = format(brand.getCreatedAt());
+        updatedAt = format(brand.getUpdatedAt());
+    }
+
+    private static String format(Instant value) {
+        return value == null ? null : value.toString();
     }
 }

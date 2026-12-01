@@ -1,7 +1,5 @@
 package com.ecom.management.product.controllers;
 
-import java.sql.Statement;
-
 import com.ecom.management.product.database.Database;
 
 /**
@@ -12,7 +10,7 @@ public class AppController {
 
     /** Fitur (resource) yang bisa dikelola. */
     public enum Screen {
-        PRODUCTS("Produk"), CATEGORIES("Kategori"), BRANDS("Brand");
+        PRODUCTS("Produk"), CATEGORIES("Kategori"), BRANDS("Brand"), CASHIER("Kasir");
 
         private final String label;
 
@@ -52,25 +50,48 @@ public class AppController {
 
     /** Halaman yang sedang tampil. */
     public enum Page {
-        HOME, MENU, READ, CREATE, UPDATE, DELETE, ANALYSIS
+        HOME, MENU, READ, CREATE, UPDATE, DELETE, ANALYSIS,
+        CASHIER_MENU, CASHIER_CART, CASHIER_ORDERS, CASHIER_ANALYSIS
+    }
+
+    public enum CashierAction {
+        NEW_SALE("Penjualan baru"),
+        ORDERS("Riwayat transaksi"),
+        SALES_ANALYSIS("Analisis penjualan"),
+        BACK("Kembali");
+
+        private final String label;
+
+        CashierAction(String label) {
+            this.label = label;
+        }
+
+        public String label() {
+            return label;
+        }
     }
 
     private final CategoryController categories;
     private final BrandController brands;
     private final ProductController products;
     private final AnalysisController analysis;
+    private final CashierController cashier;
+    private final SalesAnalysisController salesAnalysis;
 
     private Page page = Page.HOME;
     private Screen screen = Screen.PRODUCTS;
     private int homeIndex = 0;
     private int menuIndex = 0;
+    private int cashierMenuIndex = 0;
 
     private AppController(CategoryController categories, BrandController brands, ProductController products,
-            AnalysisController analysis) {
+            AnalysisController analysis, CashierController cashier, SalesAnalysisController salesAnalysis) {
         this.categories = categories;
         this.brands = brands;
         this.products = products;
         this.analysis = analysis;
+        this.cashier = cashier;
+        this.salesAnalysis = salesAnalysis;
 
         // Setelah form Tambah ditutup (simpan/batal), kembali ke menu aksi.
         for (CrudController<?> controller : new CrudController<?>[] { categories, brands, products }) {
@@ -82,19 +103,16 @@ public class AppController {
         }
     }
 
-    /** Membuka koneksi, mengaktifkan foreign key SQLite, membuat tabel bila perlu. */
+    /** Inisialisasi session factory dan skema database. */
     public static AppController create() throws Exception {
-        Database db = Database.get();
-        try (Statement stmt = db.connection.createStatement()) {
-            // SQLite mematikan foreign key secara default; tanpa ini ON DELETE RESTRICT tidak berlaku.
-            stmt.execute("PRAGMA foreign_keys = ON;");
-        }
-        // Urutan penting: products punya FK ke categories dan brands.
+        Database.getSessionFactory();
         CategoryController categories = new CategoryController();
         BrandController brands = new BrandController();
         ProductController products = new ProductController();
         AnalysisController analysis = new AnalysisController();
-        return new AppController(categories, brands, products, analysis);
+        CashierController cashier = new CashierController();
+        SalesAnalysisController salesAnalysis = new SalesAnalysisController();
+        return new AppController(categories, brands, products, analysis, cashier, salesAnalysis);
     }
 
     // ---------------------------------------------------------------- state
@@ -160,17 +178,29 @@ public class AppController {
         return analysis;
     }
 
+    public CashierController cashier() {
+        return cashier;
+    }
+
+    public SalesAnalysisController salesAnalysis() {
+        return salesAnalysis;
+    }
+
     /** Pesan status (hasil tambah/ubah/hapus, atau peringatan) dari controller fitur aktif. */
     public String status() {
-        return active().status();
+        return screen == Screen.CASHIER ? cashier.status() : active().status();
     }
 
     public boolean statusIsError() {
-        return active().statusIsError();
+        return screen == Screen.CASHIER ? cashier.statusIsError() : active().statusIsError();
     }
 
     public void clearStatus() {
-        active().clearStatus();
+        if (screen == Screen.CASHIER) {
+            cashier.clearStatus();
+        } else {
+            active().clearStatus();
+        }
     }
 
     // ---------------------------------------------------------------- navigasi
@@ -183,6 +213,41 @@ public class AppController {
         menuIndex = wrap(menuIndex + delta, menuSize());
     }
 
+    public int cashierMenuIndex() {
+        return cashierMenuIndex;
+    }
+
+    public int cashierMenuSize() {
+        return CashierAction.values().length;
+    }
+
+    public void moveCashierMenu(int delta) {
+        cashierMenuIndex = wrap(cashierMenuIndex + delta, cashierMenuSize());
+    }
+
+    public void runSelectedCashierAction() {
+        CashierAction action = CashierAction.values()[cashierMenuIndex];
+        switch (action) {
+            case NEW_SALE:
+                cashier.newTransaction();
+                page = Page.CASHIER_CART;
+                break;
+            case ORDERS:
+                salesAnalysis.loadOrders();
+                page = Page.CASHIER_ORDERS;
+                break;
+            case SALES_ANALYSIS:
+                salesAnalysis.load();
+                page = Page.CASHIER_ANALYSIS;
+                break;
+            case BACK:
+                page = Page.HOME;
+                break;
+            default:
+                break;
+        }
+    }
+
     /** Dari menu utama: membuka menu aksi untuk fitur terpilih. Mengembalikan false bila "Keluar". */
     public boolean openSelectedScreen() {
         if (isQuitSelected()) {
@@ -190,8 +255,9 @@ public class AppController {
         }
         screen = Screen.values()[homeIndex];
         menuIndex = 0;
+        cashierMenuIndex = 0;
         clearStatus();
-        page = Page.MENU;
+        page = screen == Screen.CASHIER ? Page.CASHIER_MENU : Page.MENU;
         return true;
     }
 
@@ -251,6 +317,22 @@ public class AppController {
                 if (active().mode() == CrudController.Mode.LIST) {
                     page = Page.MENU;
                 }
+                break;
+            case CASHIER_MENU:
+                page = Page.HOME;
+                break;
+            case CASHIER_CART:
+                page = Page.CASHIER_MENU;
+                break;
+            case CASHIER_ORDERS:
+                if (salesAnalysis.isShowingDetail()) {
+                    salesAnalysis.closeDetail();
+                } else {
+                    page = Page.CASHIER_MENU;
+                }
+                break;
+            case CASHIER_ANALYSIS:
+                page = Page.CASHIER_MENU;
                 break;
             default:
                 break;

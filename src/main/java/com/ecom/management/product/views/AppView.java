@@ -9,8 +9,10 @@ import static dev.tamboui.toolkit.Toolkit.text;
 
 import com.ecom.management.product.controllers.AppController;
 import com.ecom.management.product.controllers.AppController.Action;
+import com.ecom.management.product.controllers.AppController.CashierAction;
 import com.ecom.management.product.controllers.AppController.Page;
 import com.ecom.management.product.controllers.AppController.Screen;
+import com.ecom.management.product.controllers.CashierController.CashierPage;
 import com.ecom.management.product.controllers.CrudController;
 
 import dev.tamboui.style.Color;
@@ -33,6 +35,8 @@ public class AppView {
     private final CategoryView categoryView;
     private final BrandView brandView;
     private final AnalysisView analysisView;
+    private final CashierView cashierView;
+    private final SalesAnalysisView salesAnalysisView;
 
     /**
      * @param quit aksi keluar dari aplikasi; dipakai agar Ctrl+C tetap berfungsi saat dialog modal terbuka
@@ -44,6 +48,8 @@ public class AppView {
         this.categoryView = new CategoryView(app.categories());
         this.brandView = new BrandView(app.brands());
         this.analysisView = new AnalysisView(app.analysis());
+        this.cashierView = new CashierView(app.cashier());
+        this.salesAnalysisView = new SalesAnalysisView(app.salesAnalysis());
     }
 
     private ResourceView<?> current() {
@@ -79,6 +85,23 @@ public class AppView {
             case ANALYSIS:
                 body = analysisView.render(app.screen());
                 help = analysisView.help();
+                break;
+            case CASHIER_MENU:
+                body = cashierMenu();
+                help = "↑↓ pilih  Enter jalankan  Esc kembali";
+                break;
+            case CASHIER_CART:
+                body = cashierView.render();
+                help = cashierView.help();
+                dialog = cashierView.overlay();
+                break;
+            case CASHIER_ANALYSIS:
+                body = salesAnalysisView.renderAnalysis();
+                help = salesAnalysisView.analysisHelp();
+                break;
+            case CASHIER_ORDERS:
+                body = salesAnalysisView.renderOrders();
+                help = salesAnalysisView.ordersHelp();
                 break;
             default: // READ, UPDATE, DELETE
                 body = current().list(pageId);
@@ -132,6 +155,14 @@ public class AppView {
                 return Action.DELETE.label();
             case ANALYSIS:
                 return Action.ANALYSIS.label();
+            case CASHIER_MENU:
+                return "Menu Kasir";
+            case CASHIER_CART:
+                return "Penjualan";
+            case CASHIER_ORDERS:
+                return "Riwayat Transaksi";
+            case CASHIER_ANALYSIS:
+                return "Analisis Penjualan";
             default:
                 return null;
         }
@@ -157,6 +188,15 @@ public class AppView {
         }
         return panel("Menu " + app.screen().label() + " - pilih aksi",
                 withHint("Apa yang ingin dilakukan pada " + app.screen().label().toLowerCase() + "?", items))
+                .rounded().borderColor(Color.CYAN).fill();
+    }
+
+    private Element cashierMenu() {
+        Element[] items = new Element[app.cashierMenuSize()];
+        for (int i = 0; i < items.length; i++) {
+            items[i] = menuItem(CashierAction.values()[i].label(), i == app.cashierMenuIndex());
+        }
+        return panel("Menu Kasir", withHint("Pilih aksi kasir:", items))
                 .rounded().borderColor(Color.CYAN).fill();
     }
 
@@ -194,6 +234,28 @@ public class AppView {
                 return handleHomeKey(event);
             case MENU:
                 return handleMenuKey(event);
+            case CASHIER_MENU:
+                return handleCashierMenuKey(event);
+            case CASHIER_CART:
+                if (event.isCancel()
+                        && (app.cashier().page() == CashierPage.CART
+                                || app.cashier().page() == CashierPage.RECEIPT)) {
+                    app.back();
+                    return EventResult.HANDLED;
+                }
+                return cashierView.handleKey(event);
+            case CASHIER_ANALYSIS:
+                if (event.isCancel() || event.isLeft()) {
+                    app.back();
+                    return EventResult.HANDLED;
+                }
+                return salesAnalysisView.handleAnalysisKey(event);
+            case CASHIER_ORDERS:
+                if ((event.isCancel() || event.isLeft()) && !app.salesAnalysis().isShowingDetail()) {
+                    app.back();
+                    return EventResult.HANDLED;
+                }
+                return salesAnalysisView.handleOrdersKey(event);
             case ANALYSIS:
                 return handleAnalysisKey(event);
             case READ:
@@ -218,6 +280,26 @@ public class AppView {
             if (!app.openSelectedScreen()) {
                 quit.run();
             }
+            return EventResult.HANDLED;
+        }
+        return EventResult.UNHANDLED;
+    }
+
+    private EventResult handleCashierMenuKey(KeyEvent event) {
+        if (event.isUp()) {
+            app.moveCashierMenu(-1);
+            return EventResult.HANDLED;
+        }
+        if (event.isDown()) {
+            app.moveCashierMenu(1);
+            return EventResult.HANDLED;
+        }
+        if (event.isConfirm() || event.isRight()) {
+            app.runSelectedCashierAction();
+            return EventResult.HANDLED;
+        }
+        if (event.isCancel() || event.isLeft()) {
+            app.back();
             return EventResult.HANDLED;
         }
         return EventResult.UNHANDLED;

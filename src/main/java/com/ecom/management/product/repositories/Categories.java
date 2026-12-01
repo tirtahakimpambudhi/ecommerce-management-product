@@ -1,39 +1,19 @@
 package com.ecom.management.product.repositories;
 
-import com.ecom.management.product.database.Database;
-import java.sql.PreparedStatement;
-import java.sql.ResultSet;
-import java.sql.SQLException;
-import java.sql.Statement;
 import java.time.Instant;
-import java.util.ArrayList;
 import java.util.List;
 
-public class Categories {
-    String[] fields = {
-            "name",
-            "slug",
-            "created_at",
-            "updated_at",
-    };
+import com.ecom.management.product.database.Database;
+import com.ecom.management.product.models.Category;
 
-    private int id = 0;
+public class Categories {
+    private int id;
     public String name = "";
     public String slug = "";
     public String createdAt;
     public String updatedAt;
 
-    private Database database;
-
-    public Categories() throws SQLException, Exception {
-        try {
-            database = Database.get();
-            init();
-        } catch (SQLException e) {
-            throw e;
-        } catch (Exception e) {
-            throw e;
-        }
+    public Categories() {
     }
 
     public Categories(int id, String name, String slug, String createdAt, String updatedAt) {
@@ -52,121 +32,79 @@ public class Categories {
         this.id = id;
     }
 
-    private void init() throws SQLException {
-        String sql = """
-                CREATE TABLE IF NOT EXISTS categories (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    name TEXT NOT NULL,
-                    slug TEXT NOT NULL UNIQUE,
-                    created_at TEXT NOT NULL,
-                    updated_at TEXT NOT NULL
-                )
-                """;
-        try (Statement stmt = database.connection.createStatement()) {
-            stmt.execute(sql);
-        } catch (SQLException e) {
-            throw e;
-        }
+    public List<Categories> readAll() {
+        return Database.read(session -> session
+                .createQuery("from Category c order by c.id", Category.class)
+                .getResultList()
+                .stream()
+                .map(Categories::fromEntity)
+                .toList());
     }
 
-    public List<Categories> readAll() throws SQLException {
-        List<Categories> categories = new ArrayList<>();
-        String sql = "SELECT id, name, slug, created_at, updated_at FROM categories ORDER BY id ASC";
-
-        try (PreparedStatement ps = database.connection.prepareStatement(sql);
-                ResultSet rs = ps.executeQuery()) {
-            while (rs.next()) {
-                categories.add(mapRow(rs));
-            }
-        } catch (SQLException e) {
-            throw e;
-        }
-
-        return categories;
+    public Categories readById(int id) {
+        return Database.read(session -> {
+            Category category = session.find(Category.class, id);
+            return category == null ? null : fromEntity(category);
+        });
     }
 
-    public Categories readById(int id) throws SQLException {
-        String sql = "SELECT id, name, slug, created_at, updated_at FROM categories WHERE id = ?";
+    public boolean create() {
+        Category category = new Category(name, slug);
+        Database.inTransaction(session -> {
+            session.persist(category);
+            return null;
+        });
+        copyFrom(category);
+        return true;
+    }
 
-        try (PreparedStatement ps = database.connection.prepareStatement(sql)) {
-            ps.setInt(1, id);
-            try (ResultSet rs = ps.executeQuery()) {
-                if (rs.next()) {
-                    return mapRow(rs);
-                }
+    public boolean update() {
+        Category updated = Database.inTransaction(session -> {
+            Category category = session.find(Category.class, id);
+            if (category == null) {
                 return null;
             }
-        } catch (SQLException e) {
-            throw e;
-        }
-    }
-
-    private Categories mapRow(ResultSet rs) throws SQLException {
-        try {
-            Categories category = new Categories(
-                rs.getInt("id"),
-                rs.getString("name"),
-                rs.getString("slug"),
-                rs.getString("created_at"),
-                rs.getString("updated_at")
-            );
-            category.database = Database.get();
+            category.setName(name);
+            category.setSlug(slug);
             return category;
-        } catch (Exception e) {
-            throw new SQLException("Failed to initialize database for mapped row", e);
-        }
-    }
-
-    public boolean create() throws SQLException {
-        String now = Instant.now().toString();
-        String sql = "INSERT INTO categories (name, slug, created_at, updated_at) VALUES (?, ?, ?, ?)";
-
-        try (PreparedStatement ps = database.connection.prepareStatement(sql)) {
-            ps.setString(1, this.name);
-            ps.setString(2, this.slug);
-            ps.setString(3, now);
-            ps.setString(4, now);
-            int affectedRows = ps.executeUpdate();
-            if (affectedRows > 0) {
-                this.createdAt = now;
-                this.updatedAt = now;
-                return true;
-            }
+        });
+        if (updated == null) {
             return false;
-        } catch (SQLException e) {
-            throw e;
         }
+        copyFrom(updated);
+        return true;
     }
 
-    public boolean update() throws SQLException {
-        String now = Instant.now().toString();
-        String sql = "UPDATE categories SET name = ?, slug = ?, updated_at = ? WHERE id = ?";
-
-        try (PreparedStatement ps = database.connection.prepareStatement(sql)) {
-            ps.setString(1, this.name);
-            ps.setString(2, this.slug);
-            ps.setString(3, now);
-            ps.setInt(4, this.id);
-            int affectedRows = ps.executeUpdate();
-            if (affectedRows > 0) {
-                this.updatedAt = now;
-                return true;
+    public boolean delete() {
+        return Database.inTransaction(session -> {
+            Category category = session.find(Category.class, id);
+            if (category == null) {
+                return false;
             }
-            return false;
-        } catch (SQLException e) {
-            throw e;
-        }
+            long productCount = session.createQuery(
+                    "select count(p) from Product p where p.category.id = :categoryId", Long.class)
+                    .setParameter("categoryId", id)
+                    .getSingleResult();
+            if (productCount > 0) {
+                throw new IllegalStateException("Cannot delete a category that has products");
+            }
+            session.remove(category);
+            return true;
+        });
     }
 
-    public boolean delete() throws SQLException {
-        String sql = "DELETE FROM categories WHERE id = ?";
+    private static Categories fromEntity(Category category) {
+        return new Categories(category.getId(), category.getName(), category.getSlug(),
+                format(category.getCreatedAt()), format(category.getUpdatedAt()));
+    }
 
-        try (PreparedStatement ps = database.connection.prepareStatement(sql)) {
-            ps.setInt(1, this.id);
-            int affectedRows = ps.executeUpdate();
-            return affectedRows > 0;
-        } catch (SQLException e) {
-            throw e;
-        }
+    private void copyFrom(Category category) {
+        id = category.getId();
+        createdAt = format(category.getCreatedAt());
+        updatedAt = format(category.getUpdatedAt());
+    }
+
+    private static String format(Instant value) {
+        return value == null ? null : value.toString();
     }
 }

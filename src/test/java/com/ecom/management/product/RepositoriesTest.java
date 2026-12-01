@@ -7,9 +7,9 @@ import com.ecom.management.product.repositories.Brands;
 import com.ecom.management.product.repositories.Categories;
 import com.ecom.management.product.repositories.Products;
 
-import java.sql.SQLException;
-import java.sql.Statement;
+import java.time.Instant;
 import java.util.List;
+import org.hibernate.JDBCException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -21,13 +21,12 @@ class RepositoriesTest {
 
     @BeforeEach
     void setUp() throws Exception {
-        Database db = Database.get();
-        try (Statement stmt = db.connection.createStatement()) {
-            stmt.execute("PRAGMA foreign_keys = ON;");
-            stmt.execute("DROP TABLE IF EXISTS products;");
-            stmt.execute("DROP TABLE IF EXISTS brands;");
-            stmt.execute("DROP TABLE IF EXISTS categories;");
-        }
+        Database.inTransaction(session -> {
+            session.createMutationQuery("delete from Product").executeUpdate();
+            session.createMutationQuery("delete from Brand").executeUpdate();
+            session.createMutationQuery("delete from Category").executeUpdate();
+            return null;
+        });
 
         categoriesRepo = new Categories();
         brandsRepo = new Brands();
@@ -46,7 +45,7 @@ class RepositoriesTest {
         Categories duplicate = new Categories();
         duplicate.name = "Keyboards 2";
         duplicate.slug = "keyboards";
-        assertThrows(SQLException.class, duplicate::create);
+        assertThrows(JDBCException.class, duplicate::create);
 
         List<Categories> all = categoriesRepo.readAll();
         assertEquals(1, all.size());
@@ -57,6 +56,16 @@ class RepositoriesTest {
         assertEquals("Keyboards", found.name);
         assertNull(categoriesRepo.readById(9999));
 
+        Database.inTransaction(session -> {
+            session.createNativeMutationQuery(
+                    "update categories set updated_at = :timestamp where id = :id")
+                    .setParameter("timestamp", "2000-01-01T00:00:00.000Z")
+                    .setParameter("id", createdId)
+                    .executeUpdate();
+            return null;
+        });
+        found = categoriesRepo.readById(createdId);
+        assertNotNull(found);
         String previousUpdatedAt = found.updatedAt;
         found.name = "Mechanical Keyboards";
         found.slug = "mechanical-keyboards";
@@ -68,7 +77,32 @@ class RepositoriesTest {
     }
 
     @Test
-    void testBrandsCrud() throws SQLException {
+    void legacyEpochTimestampsCanBeRead() throws Exception {
+        categoriesRepo.name = "Legacy";
+        categoriesRepo.slug = "legacy";
+        assertTrue(categoriesRepo.create());
+
+        long legacyTimestamp = 1_796_150_388_575L;
+        Database.inTransaction(session -> {
+            session.createNativeMutationQuery("""
+                    update categories
+                    set created_at = :timestamp, updated_at = :timestamp
+                    where id = :id
+                    """)
+                    .setParameter("timestamp", Long.toString(legacyTimestamp))
+                    .setParameter("id", categoriesRepo.getId())
+                    .executeUpdate();
+            return null;
+        });
+
+        Categories loaded = categoriesRepo.readById(categoriesRepo.getId());
+        assertNotNull(loaded);
+        assertEquals(Instant.ofEpochMilli(legacyTimestamp).toString(), loaded.createdAt);
+        assertEquals(Instant.ofEpochMilli(legacyTimestamp).toString(), loaded.updatedAt);
+    }
+
+    @Test
+    void testBrandsCrud() {
         brandsRepo.name = "Keychron";
         brandsRepo.slug = "keychron";
         assertTrue(brandsRepo.create());
@@ -131,11 +165,13 @@ class RepositoriesTest {
         invalidCategory.sku = "SKU-ERR";
         invalidCategory.name = "Invalid";
         invalidCategory.slug = "invalid";
-        assertThrows(SQLException.class, invalidCategory::create);
+        assertThrows(IllegalArgumentException.class, invalidCategory::create);
 
         // Hapus kategori yang masih dipakai produk harus gagal (ON DELETE RESTRICT)
         categoriesRepo.setId(categoryId);
-        assertThrows(SQLException.class, categoriesRepo::delete);
+        assertThrows(IllegalStateException.class, categoriesRepo::delete);
+        brandsRepo.setId(brandId);
+        assertThrows(IllegalStateException.class, brandsRepo::delete);
 
         List<Products> list = productsRepo.readAll();
         assertEquals(2, list.size());

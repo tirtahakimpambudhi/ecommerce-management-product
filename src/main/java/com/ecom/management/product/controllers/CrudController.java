@@ -1,10 +1,10 @@
 package com.ecom.management.product.controllers;
 
-import java.sql.SQLException;
 import java.util.List;
 
 import dev.tamboui.widgets.form.FormState;
 import dev.tamboui.widgets.table.TableState;
+import org.hibernate.JDBCException;
 
 /**
  * Basis controller CRUD untuk satu entitas. Menyimpan state layar (daftar, form, konfirmasi hapus)
@@ -286,10 +286,10 @@ public abstract class CrudController<T> {
 
     // ---------------------------------------------------------------- util
 
-    /** Menerjemahkan error JDBC SQLite menjadi pesan yang bisa dipahami pengguna. */
+    /** Menerjemahkan error persistensi menjadi pesan yang bisa dipahami pengguna. */
     protected String friendly(Exception e) {
         String message = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
-        if (e instanceof SQLException) {
+        if (e instanceof JDBCException) {
             int at = message.indexOf("UNIQUE constraint failed: ");
             if (at >= 0) {
                 String column = message.substring(at + "UNIQUE constraint failed: ".length());
@@ -303,6 +303,21 @@ public abstract class CrudController<T> {
             if (message.contains("FOREIGN KEY constraint failed")) {
                 return "Data masih terhubung dengan data lain (mis. kategori/brand masih dipakai produk).";
             }
+        }
+        if (message.startsWith("Cannot delete a category")) {
+            return "Kategori masih dipakai produk.";
+        }
+        if (message.startsWith("Cannot delete a brand")) {
+            return "Brand masih dipakai produk.";
+        }
+        if (message.startsWith("Cannot delete a product")) {
+            return "Produk sudah tercatat pada riwayat transaksi.";
+        }
+        if (message.startsWith("Category does not exist:")) {
+            return "Kategori yang dipilih tidak ditemukan.";
+        }
+        if (message.startsWith("Brand does not exist:")) {
+            return "Brand yang dipilih tidak ditemukan.";
         }
         return message;
     }
