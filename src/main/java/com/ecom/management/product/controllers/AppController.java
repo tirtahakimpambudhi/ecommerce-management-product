@@ -135,10 +135,14 @@ public class AppController {
 
     /** Jumlah item menu utama: semua fitur ditambah "Keluar". */
     public int homeSize() {
-        return Screen.values().length + 1;
+        return Screen.values().length + 2;
     }
 
     public boolean isQuitSelected() {
+        return homeIndex == Screen.values().length + 1;
+    }
+
+    public boolean isSupplierComparisonSelected() {
         return homeIndex == Screen.values().length;
     }
 
@@ -250,7 +254,7 @@ public class AppController {
 
     /** Dari menu utama: membuka menu aksi untuk fitur terpilih. Mengembalikan false bila "Keluar". */
     public boolean openSelectedScreen() {
-        if (isQuitSelected()) {
+        if (isQuitSelected() || isSupplierComparisonSelected()) {
             return false;
         }
         screen = Screen.values()[homeIndex];

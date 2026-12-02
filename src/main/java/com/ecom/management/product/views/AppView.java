@@ -31,6 +31,7 @@ public class AppView {
 
     private final AppController app;
     private final Runnable quit;
+    private final Runnable supplierComparison;
     private final ProductView productView;
     private final CategoryView categoryView;
     private final BrandView brandView;
@@ -41,9 +42,10 @@ public class AppView {
     /**
      * @param quit aksi keluar dari aplikasi; dipakai agar Ctrl+C tetap berfungsi saat dialog modal terbuka
      */
-    public AppView(AppController app, Runnable quit) {
+    public AppView(AppController app, Runnable quit, Runnable supplierComparison) {
         this.app = app;
         this.quit = quit;
+        this.supplierComparison = supplierComparison;
         this.productView = new ProductView(app.products());
         this.categoryView = new CategoryView(app.categories());
         this.brandView = new BrandView(app.brands());
@@ -171,7 +173,8 @@ public class AppView {
     private Element homeMenu() {
         Element[] items = new Element[app.homeSize()];
         for (int i = 0; i < items.length; i++) {
-            String label = i < Screen.values().length ? Screen.values()[i].label() : "Keluar";
+            String label = i < Screen.values().length ? Screen.values()[i].label()
+                    : i == app.homeSize() - 2 ? "Perbandingan penawaran supplier" : "Keluar";
             items[i] = menuItem(label, i == app.homeIndex());
         }
         return panel("Menu Utama - pilih fitur", withHint("Pilih data yang ingin dikelola:", items))
@@ -277,7 +280,9 @@ public class AppView {
             return EventResult.HANDLED;
         }
         if (event.isConfirm() || event.isRight()) {
-            if (!app.openSelectedScreen()) {
+            if (app.isSupplierComparisonSelected()) {
+                supplierComparison.run();
+            } else if (!app.openSelectedScreen()) {
                 quit.run();
             }
             return EventResult.HANDLED;
